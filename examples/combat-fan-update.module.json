@@ -1,0 +1,102 @@
+{
+  "format": "faberforge-module",
+  "version": 1,
+  "id": "combat-fan",
+  "name": "Combat card fan",
+  "parameters": [
+    {
+      "id": "cardWidth",
+      "label": "Card width",
+      "type": "slider",
+      "min": 40,
+      "max": 180,
+      "step": 1,
+      "default": 86,
+      "unit": "px"
+    },
+    {
+      "id": "cardLength",
+      "label": "Card length",
+      "type": "slider",
+      "min": 80,
+      "max": 260,
+      "step": 1,
+      "default": 175,
+      "unit": "px"
+    },
+    {
+      "id": "fanElevation",
+      "label": "Fan elevation",
+      "type": "slider",
+      "min": -180,
+      "max": 40,
+      "step": 1,
+      "default": -93,
+      "unit": "px"
+    },
+    {
+      "id": "cardAngle",
+      "label": "Card angle",
+      "type": "slider",
+      "min": 0,
+      "max": 18,
+      "step": 0.5,
+      "default": 5,
+      "unit": "deg"
+    },
+    {
+      "id": "cardSpacing",
+      "label": "Card spacing",
+      "type": "slider",
+      "min": 12,
+      "max": 96,
+      "step": 1,
+      "default": 48,
+      "unit": "px"
+    },
+    {
+      "id": "verticalStep",
+      "label": "Vertical stepping",
+      "type": "slider",
+      "min": 0,
+      "max": 48,
+      "step": 1,
+      "default": 20,
+      "unit": "px"
+    },
+    {
+      "id": "selectedLift",
+      "label": "Selected card lift",
+      "type": "slider",
+      "min": 0,
+      "max": 80,
+      "step": 1,
+      "default": 35,
+      "unit": "px"
+    },
+    {
+      "id": "cornerRadius",
+      "label": "Corner radius",
+      "type": "number",
+      "min": 0,
+      "max": 32,
+      "step": 1,
+      "default": 8,
+      "unit": "px"
+    },
+    {
+      "id": "cardColor",
+      "label": "Card color",
+      "type": "color",
+      "default": "#51353E"
+    },
+    {
+      "id": "showNames",
+      "label": "Show card names",
+      "type": "toggle",
+      "default": true
+    }
+  ],
+  "assets": {},
+  "source": "\nmount = function (root, ctx) {\n  var names = [\"Ash\", \"Briar\", \"Cinder\", \"Dusk\", \"Ember\"];\n  var selected = 2;\n  function render() {\n    var p = ctx.params;\n    root.innerHTML = \"\";\n    var stage = document.createElement(\"div\");\n    stage.style.cssText = \"position:absolute;left:0;right:0;bottom:78px;height:240px;pointer-events:none\";\n    names.forEach(function (name, index) {\n      var offset = index - 2;\n      var card = document.createElement(\"button\");\n      card.type = \"button\";\n      card.dataset.card = String(index);\n      card.textContent = ctx.params.showNames === false ? \"\" : name;\n      var lift = index === selected ? Number(p.selectedLift) : 0;\n      var x = offset * Number(p.cardSpacing);\n      var y = Number(p.fanElevation) + Math.abs(offset) * Number(p.verticalStep) - lift;\n      var angle = offset * Number(p.cardAngle);\n      card.style.cssText = \"pointer-events:auto;position:absolute;left:50%;bottom:0;width:\" + Number(p.cardWidth) + \"px;height:\" + Number(p.cardLength) + \"px;margin-left:\" + (-Number(p.cardWidth) / 2) + \"px;border:1px solid #e6d3b0;border-radius:\" + Number(p.cornerRadius) + \"px;background:\" + p.cardColor + \";color:#f7efe4;font:600 14px Georgia,serif;transform:translate(\" + x + \"px,\" + y + \"px) rotate(\" + angle + \"deg);transform-origin:50% 100%\";\n      card.addEventListener(\"click\", function () {\n        selected = index;\n        ctx.emit(\"select\", { index: index, name: name });\n        render();\n      });\n      stage.appendChild(card);\n    });\n    root.appendChild(stage);\n  }\n  ctx.onParams(render);\n  render();\n};\n"
+}

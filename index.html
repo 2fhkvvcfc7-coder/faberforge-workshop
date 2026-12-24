@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>FaberForge Workshop</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1>FaberForge</h1>
+    <p>Prototype Workshop</p>
+  </header>
+  <nav class="tabs" aria-label="Workshop sections">
+    <button type="button" data-tab="workshop" aria-pressed="true">Workshop</button>
+    <button type="button" data-tab="library" aria-pressed="false">Library</button>
+    <button type="button" data-tab="vault" aria-pressed="false">Vault</button>
+  </nav>
+  <main>
+    <section id="workshop" class="panel">
+      <div class="row">
+        <label>Environment
+          <select id="environment-select"></select>
+        </label>
+        <label>Module
+          <select id="module-select"></select>
+        </label>
+      </div>
+      <div class="preview" id="preview">
+        <iframe id="environment-frame" title="Protected environment" sandbox="allow-scripts"></iframe>
+        <iframe id="module-frame" title="Experimental module" sandbox="allow-scripts"></iframe>
+      </div>
+      <div id="controls" class="controls" aria-live="polite"></div>
+      <div class="row actions">
+        <label class="file">Import module
+          <input id="module-import" type="file" accept="application/json,.json">
+        </label>
+        <button type="button" id="rollback-module">Roll back module</button>
+      </div>
+      <p id="workshop-status" class="status" role="status"></p>
+    </section>
+
+    <section id="library" class="panel" hidden>
+      <h2>Environments</h2>
+      <ul id="environment-list"></ul>
+      <label class="file">Replace environment
+        <input id="environment-import" type="file" accept="application/json,.json">
+      </label>
+      <p class="hint">Environment replacement is a separate owner operation. Importing a module never changes the protected environment.</p>
+      <h2>Modules</h2>
+      <ul id="module-list"></ul>
+    </section>
+
+    <section id="vault" class="panel" hidden>
+      <div class="row">
+        <label>Revision name
+          <input id="revision-name" type="text" maxlength="80" placeholder="Fan study">
+        </label>
+        <button type="button" id="save-revision">Save revision</button>
+      </div>
+      <ul id="revision-list"></ul>
+      <div class="row actions">
+        <button type="button" id="export-backup">Export backup</button>
+        <label class="file">Import backup
+          <input id="import-backup" type="file" accept="application/json,.json">
+        </label>
+        <button type="button" id="export-module">Export current module</button>
+      </div>
+      <p id="vault-status" class="status" role="status"></p>
+    </section>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
