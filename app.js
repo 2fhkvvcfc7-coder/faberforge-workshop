@@ -112,7 +112,7 @@ function escapeScript(source) {
 
 function frameDocument(source, params, assets) {
   const payload = JSON.stringify({ params, assets }).replace(/</g, "\\u003c");
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body,#root{margin:0;height:100%;background:transparent}</style></head><body><div id="root"></div><script>
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body,#root{margin:0;height:100%;background:transparent !important;}</style></head><body><div id="root"></div><script>
     const boot = ${payload};
     const listeners = [];
     const ctx = {
