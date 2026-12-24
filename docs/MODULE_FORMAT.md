@@ -85,6 +85,10 @@ Allowed module events: `select`.
 
 The module runs in a sandboxed iframe with `allow-scripts` only. It cannot read Workshop storage, the parent document, or the network.
 
+Keep the module document background transparent. The protected environment is drawn in a separate iframe behind the module. Opaque module backgrounds hide that environment. While a module is shown, the module frame receives pointer input.
+
+Compatible parameters are those whose `id` and `type` both stay the same. A changed type receives the new default.
+
 ## Targeted update rules
 
 1. The update must be a valid `faberforge-module` with the same `id` as the module being replaced.

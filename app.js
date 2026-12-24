@@ -69,10 +69,15 @@ function defaultsFor(parameters) {
   return Object.fromEntries(parameters.map((parameter) => [parameter.id, parameter.default]));
 }
 
-function mergeParams(parameters, previous) {
+function mergeParams(parameters, previous, previousParameters) {
   const next = defaultsFor(parameters);
+  const previousTypes = new Map((previousParameters || []).map((item) => [item.id, item.type]));
   for (const parameter of parameters) {
-    if (previous && Object.prototype.hasOwnProperty.call(previous, parameter.id)) {
+    if (
+      previous &&
+      Object.prototype.hasOwnProperty.call(previous, parameter.id) &&
+      previousTypes.get(parameter.id) === parameter.type
+    ) {
       next[parameter.id] = previous[parameter.id];
     }
   }
@@ -123,7 +128,7 @@ function frameDocument(source, params, assets) {
     };
     window.addEventListener("message", (event) => {
       const data = event.data;
-      if (!data || data.channel !== "faberforge" || data.type !== "params") return;
+      if (event.source !== parent || !data || data.channel !== "faberforge" || data.type !== "params") return;
       ctx.params = data.params;
       listeners.forEach((callback) => callback(ctx.params));
     });
@@ -253,11 +258,12 @@ async function importModulePackage(pkg) {
   validateModule(pkg);
   const existing = state.modules.find((item) => item.id === pkg.id);
   if (existing) {
+    const previousParameters = existing.current.parameters;
     existing.previous = existing.current;
     existing.previousParams = existing.params;
     existing.current = pkg;
     existing.name = pkg.name;
-    existing.params = mergeParams(pkg.parameters, existing.params);
+    existing.params = mergeParams(pkg.parameters, existing.params, previousParameters);
   } else {
     state.modules.push({ id: pkg.id, name: pkg.name, current: pkg, previous: null, params: defaultsFor(pkg.parameters) });
   }

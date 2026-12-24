@@ -85,6 +85,23 @@ try {
   record("module update does not modify the environment", environmentAfterImport === environmentBefore, "environment changed");
   record("new parameter appears from the updated manifest", await page.locator('[data-parameter="showNames"]').count() === 1, "showNames missing");
 
+  const dropdownModule = {
+    format: "faberforge-module",
+    version: 1,
+    id: "dropdown-probe",
+    name: "Dropdown probe",
+    parameters: [{ id: "stance", label: "Stance", type: "select", default: "guard", options: [{ value: "guard", label: "Guard" }, { value: "ready", label: "Ready" }] }],
+    assets: {},
+    source: "mount = function (root, ctx) { root.textContent = ctx.params.stance; ctx.onParams(function () { root.textContent = ctx.params.stance; }); };",
+  };
+  const dropdownPath = join(root, "tests", "dropdown.module.json");
+  await (await import("node:fs/promises")).writeFile(dropdownPath, JSON.stringify(dropdownModule));
+  await page.locator("#module-import").setInputFiles(dropdownPath);
+  await page.locator('[data-parameter="stance"]').waitFor();
+  await page.locator('[data-parameter="stance"]').selectOption("ready");
+  record("dropdown controls are generated from the manifest", await page.locator('[data-parameter="stance"]').inputValue() === "ready", "dropdown missing");
+  await page.locator("#module-select").selectOption("combat-fan");
+
   await page.getByRole("button", { name: "Vault" }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export backup" }).click();
@@ -112,7 +129,7 @@ try {
       var report = { parent: false, storage: false, network: false };
       try { report.parent = Boolean(parent.document && parent.document.body); } catch (error) { report.parent = false; }
       try { localStorage.setItem("probe", "1"); report.storage = true; } catch (error) { report.storage = false; }
-      fetch("https://example.com").then(function () { report.network = true; ctx.emit("select", { name: JSON.stringify(report) }); }).catch(function () { report.network = false; ctx.emit("select", { name: JSON.stringify(report) }); });
+      fetch("https://example.com").then(function () { report.network = true; }).catch(function () { report.network = false; });
     };`,
   };
   const probePath = join(root, "tests", "probe.module.json");
@@ -122,15 +139,29 @@ try {
   await page.locator("#module-import").setInputFiles(probePath);
   await page.waitForTimeout(800);
   const probeFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
-  const isolation = await probeFrame.evaluate(() => {
+  const isolation = await probeFrame.evaluate(async () => {
     let parentAccess = false;
     let storageAccess = false;
     try { parentAccess = Boolean(parent.document.body); } catch { parentAccess = false; }
     try { storageAccess = Boolean(window.localStorage); localStorage.getItem("probe"); } catch { storageAccess = false; }
-    return { parentAccess, storageAccess };
+    let networkAccess = false;
+    try {
+      await fetch("https://example.com");
+      networkAccess = true;
+    } catch {
+      networkAccess = false;
+    }
+    let indexedAccess = false;
+    try {
+      indexedAccess = Boolean(window.indexedDB);
+      window.indexedDB.open("faberforge-workshop");
+    } catch {
+      indexedAccess = false;
+    }
+    return { parentAccess, storageAccess, networkAccess, indexedAccess };
   });
   const envAfterProbe = await page.evaluate(() => JSON.stringify(window.FaberForge.state.environments));
-  record("experimental code cannot access host storage or parent document", isolation.parentAccess === false && isolation.storageAccess === false, JSON.stringify(isolation));
+  record("experimental code cannot access host storage, parent document, or the network", isolation.parentAccess === false && isolation.storageAccess === false && isolation.networkAccess === false && isolation.indexedAccess === false, JSON.stringify(isolation));
   record("experimental code cannot modify the protected environment", envBeforeProbe === envAfterProbe, "environment changed");
 
   const spec = await readFile(join(root, "docs/MODULE_FORMAT.md"), "utf8");
