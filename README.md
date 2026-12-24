@@ -4,6 +4,8 @@ Standalone static workshop for importing, adjusting, testing, and preserving exp
 
 Open `index.html` through any static file server. No backend, account, or paid service is required.
 
+Use Full screen preview when an environment needs the mobile viewport. See `docs/MODULE_FORMAT.md` for script environments, application environments, and the module geometry interface.
+
 See `docs/MODULE_FORMAT.md` for the package format.
 
 Example packages:

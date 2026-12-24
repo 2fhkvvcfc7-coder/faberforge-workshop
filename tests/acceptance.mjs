@@ -164,8 +164,85 @@ try {
   record("experimental code cannot access host storage, parent document, or the network", isolation.parentAccess === false && isolation.storageAccess === false && isolation.networkAccess === false && isolation.indexedAccess === false, JSON.stringify(isolation));
   record("experimental code cannot modify the protected environment", envBeforeProbe === envAfterProbe, "environment changed");
 
+  const environmentFrame = page.frames().find((item) => item !== page.mainFrame() && item !== page.frames().filter((frame) => frame !== page.mainFrame())[1]) || page.frames().filter((item) => item !== page.mainFrame())[0];
+  await environmentFrame.locator("textarea").fill("Hold the mill.");
+  await environmentFrame.getByRole("button", { name: "Post" }).click();
+  await environmentFrame.getByText("Hold the mill.").waitFor();
+  record("environment receives taps while a module is shown", true, "composer post reached the environment");
+
+  const fontBytes = await readFile("/usr/local/rustup/toolchains/1.83.0-x86_64-unknown-linux-gnu/share/doc/rust/html/book/2018-edition/fonts/open-sans-v17-all-charsets-regular.woff2");
+  const application = {
+    format: "faberforge-environment",
+    version: 2,
+    runtime: "application",
+    id: "font-probe",
+    name: "Font probe",
+    document: `<!DOCTYPE html><html><head><meta charset="utf-8"><style>@font-face{font-family:Probe;src:url(data:font/woff2;base64,${fontBytes.toString("base64")})} body{font-family:Probe,sans-serif}</style></head><body><p id="sample">Embedded font</p><button id="publish" type="button">Publish</button><script>
+      document.getElementById("publish").onclick = function () {
+        window.FaberForgeEnvironment.publish({ composer: { expanded: false }, perspective: "player" });
+      };
+      fetch("https://example.com").catch(function () {});
+    <\/script></body></html>`,
+  };
+  const applicationPath = join(root, "tests", "application.environment.json");
+  await (await import("node:fs/promises")).writeFile(applicationPath, JSON.stringify(application));
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Library" }).click();
+  await page.locator("#environment-import").setInputFiles(applicationPath);
+  await page.waitForTimeout(500);
+  const appFrame = page.frames().filter((item) => item !== page.mainFrame())[0];
+  const fontLoaded = await appFrame.evaluate(async () => {
+    await document.fonts.load("16px Probe");
+    return document.fonts.check("16px Probe");
+  });
+  record("application environment can use an embedded font", fontLoaded, "embedded font blocked");
+  let networkBlocked = false;
+  try {
+    await appFrame.evaluate(async () => { await fetch("https://example.com"); });
+  } catch {
+    networkBlocked = true;
+  }
+  record("application environment cannot use the network", networkBlocked, "network request succeeded");
+
+  await page.getByRole("button", { name: "Workshop" }).click();
+  await page.locator("#module-select").selectOption("combat-fan");
+  await page.waitForTimeout(400);
+  const geometryModule = {
+    format: "faberforge-module",
+    version: 1,
+    id: "geometry-probe",
+    name: "Geometry probe",
+    parameters: [],
+    assets: {},
+    source: `mount = function (root, ctx) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.dataset.faberforgeHit = "true";
+      button.textContent = "Geometry";
+      button.style.cssText = "position:absolute;left:12px;top:12px;width:120px;height:44px";
+      root.appendChild(button);
+      ctx.onEnvironment(function (environment) {
+        button.textContent = environment && environment.perspective ? environment.perspective : "none";
+        ctx.emit("select", { name: button.textContent });
+      });
+    };`,
+  };
+  const geometryPath = join(root, "tests", "geometry.module.json");
+  await (await import("node:fs/promises")).writeFile(geometryPath, JSON.stringify(geometryModule));
+  await page.locator("#module-import").setInputFiles(geometryPath);
+  await page.waitForTimeout(300);
+  const geometryFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  await appFrame.getByRole("button", { name: "Publish" }).click();
+  await page.getByText("Selected player").waitFor();
+  record("module receives published environment state", await geometryFrame.locator("button").textContent() === "player", "environment state missing");
+
+  await page.getByRole("button", { name: "Full screen preview" }).click();
+  const fullscreenHeight = await page.locator("#preview").evaluate((node) => node.getBoundingClientRect().height);
+  record("full screen preview uses the mobile viewport", fullscreenHeight >= 800, String(fullscreenHeight));
+  await page.locator("#exit-fullscreen").click();
+
   const spec = await readFile(join(root, "docs/MODULE_FORMAT.md"), "utf8");
-  record("module format is documented", spec.includes("faberforge-module") && spec.includes("Targeted update"), "spec incomplete");
+  record("module format is documented", spec.includes("faberforge-module") && spec.includes("Targeted update") && spec.includes("Application environment, version 2") && spec.includes("FaberForgeEnvironment.publish"), "spec incomplete");
 } catch (error) {
   results.push({ name: "acceptance run", passed: false, detail: error.message });
   console.error(error);

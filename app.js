@@ -8,11 +8,13 @@ const state = {
   activeEnvironmentId: "",
   activeModuleId: "",
   revisions: [],
+  environmentState: null,
 };
 
 const els = {
   environmentSelect: document.querySelector("#environment-select"),
   moduleSelect: document.querySelector("#module-select"),
+  preview: document.querySelector("#preview"),
   environmentFrame: document.querySelector("#environment-frame"),
   moduleFrame: document.querySelector("#module-frame"),
   controls: document.querySelector("#controls"),
@@ -97,10 +99,20 @@ function validateParameters(parameters) {
   }
 }
 
+const FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; media-src 'none'; worker-src 'none'";
+
 function validateEnvironment(pkg) {
-  if (!pkg || pkg.format !== "faberforge-environment" || pkg.version !== 1) throw new Error("Not a FaberForge environment package.");
-  if (!pkg.id || !pkg.name || typeof pkg.source !== "string" || !pkg.source.includes("mount")) throw new Error("Environment package is incomplete.");
-  return pkg;
+  if (!pkg || pkg.format !== "faberforge-environment") throw new Error("Not a FaberForge environment package.");
+  if (!pkg.id || !pkg.name) throw new Error("Environment package is incomplete.");
+  if (pkg.version === 1) {
+    if (typeof pkg.source !== "string" || !pkg.source.includes("mount")) throw new Error("Environment package is incomplete.");
+    return pkg;
+  }
+  if (pkg.version === 2 && pkg.runtime === "application") {
+    if (typeof pkg.document !== "string" || !pkg.document.includes("<")) throw new Error("Application environment document is incomplete.");
+    return pkg;
+  }
+  throw new Error("Unsupported environment package version.");
 }
 
 function validateModule(pkg) {
@@ -117,24 +129,49 @@ function escapeScript(source) {
 
 function frameDocument(source, params, assets) {
   const payload = JSON.stringify({ params, assets }).replace(/</g, "\\u003c");
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body,#root{margin:0;height:100%;background:transparent !important;}</style></head><body><div id="root"></div><script>
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>html,body,#root{margin:0;height:100%;background:transparent !important;}</style></head><body><div id="root"></div><script>
     const boot = ${payload};
     const listeners = [];
+    const environmentListeners = [];
     const ctx = {
       params: boot.params,
       assets: boot.assets || {},
+      environment: null,
+      viewport: null,
       onParams(callback) { listeners.push(callback); },
+      onEnvironment(callback) { environmentListeners.push(callback); if (ctx.environment) callback(ctx.environment); },
       emit(type, payload) { parent.postMessage({ channel: "faberforge", type, payload }, "*"); }
     };
+    function reportHits() {
+      const regions = [];
+      document.querySelectorAll("button, a, input, select, textarea, [role='button'], [data-faberforge-hit]").forEach((node) => {
+        const style = getComputedStyle(node);
+        if (style.pointerEvents === "none" || style.visibility === "hidden" || style.display === "none") return;
+        const rect = node.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) regions.push({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      });
+      parent.postMessage({ channel: "faberforge", type: "hit-regions", payload: { regions } }, "*");
+    }
     window.addEventListener("message", (event) => {
       const data = event.data;
-      if (event.source !== parent || !data || data.channel !== "faberforge" || data.type !== "params") return;
-      ctx.params = data.params;
-      listeners.forEach((callback) => callback(ctx.params));
+      if (event.source !== parent || !data || data.channel !== "faberforge") return;
+      if (data.type === "params") {
+        ctx.params = data.params;
+        listeners.forEach((callback) => callback(ctx.params));
+        requestAnimationFrame(reportHits);
+      }
+      if (data.type === "environment") {
+        ctx.environment = data.payload;
+        environmentListeners.forEach((callback) => callback(ctx.environment));
+      }
+      if (data.type === "viewport") ctx.viewport = data.payload;
     });
+    new MutationObserver(() => requestAnimationFrame(reportHits)).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+    window.addEventListener("resize", reportHits);
     try {
       ${escapeScript(source)}
       mount(document.getElementById("root"), ctx);
+      reportHits();
       parent.postMessage({ channel: "faberforge", type: "ready" }, "*");
     } catch (error) {
       parent.postMessage({ channel: "faberforge", type: "error", payload: String(error && error.message || error) }, "*");
@@ -146,10 +183,127 @@ function mountFrame(frame, source, params, assets) {
   frame.srcdoc = frameDocument(source, params, assets || {});
 }
 
+function memoryStorageScript() {
+  return `<script>
+    (function () {
+      function memoryStorage() {
+        var data = {};
+        return {
+          getItem: function (key) { return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null; },
+          setItem: function (key, value) { data[key] = String(value); },
+          removeItem: function (key) { delete data[key]; },
+          clear: function () { data = {}; },
+          key: function (index) { return Object.keys(data)[index] || null; },
+          get length() { return Object.keys(data).length; }
+        };
+      }
+      try { window.localStorage.getItem("__faberforge__"); }
+      catch (error) {
+        Object.defineProperty(window, "localStorage", { value: memoryStorage() });
+        Object.defineProperty(window, "sessionStorage", { value: memoryStorage() });
+      }
+      window.FaberForgeEnvironment = {
+        publish: function (state) {
+          parent.postMessage({ channel: "faberforge", type: "environment-state", payload: state || {} }, "*");
+        }
+      };
+      window.addEventListener("message", function (event) {
+        var data = event.data;
+        if (event.source !== parent || !data || data.channel !== "faberforge") return;
+        if (data.type === "viewport" && data.payload && data.payload.safeArea) {
+          var root = document.documentElement;
+          root.style.setProperty("--faberforge-safe-top", data.payload.safeArea.top + "px");
+          root.style.setProperty("--faberforge-safe-right", data.payload.safeArea.right + "px");
+          root.style.setProperty("--faberforge-safe-bottom", data.payload.safeArea.bottom + "px");
+          root.style.setProperty("--faberforge-safe-left", data.payload.safeArea.left + "px");
+        }
+      });
+    })();
+  <\/script>`;
+}
+
+function applicationDocument(html) {
+  const injection = `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` + memoryStorageScript();
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (match) => match + injection);
+  return "<!DOCTYPE html><html><head>" + injection + "</head><body>" + html + "</body></html>";
+}
+
+function mountEnvironment(pkg) {
+  if (pkg.version === 2) {
+    els.environmentFrame.srcdoc = applicationDocument(pkg.document);
+    return;
+  }
+  mountFrame(els.environmentFrame, pkg.source, {}, {});
+}
+
 function renderEnvironment() {
   const environment = activeEnvironment();
   if (!environment) return;
-  mountFrame(els.environmentFrame, environment.package.source, {}, {});
+  mountEnvironment(environment.package);
+}
+
+function applyHitRegions(regions) {
+  if (!regions || !regions.length) {
+    els.moduleFrame.style.clipPath = "inset(100%)";
+    return;
+  }
+  const path = regions.map((region) => {
+    const x = Math.max(0, region.x - 2);
+    const y = Math.max(0, region.y - 2);
+    const width = region.width + 4;
+    const height = region.height + 4;
+    return "M" + x + " " + y + "h" + width + "v" + height + "h" + (-width) + "Z";
+  }).join(" ");
+  els.moduleFrame.style.clipPath = "path('" + path + "')";
+}
+
+function safeArea() {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+  document.body.appendChild(probe);
+  const style = getComputedStyle(probe);
+  const area = {
+    top: parseFloat(style.paddingTop) || 0,
+    right: parseFloat(style.paddingRight) || 0,
+    bottom: parseFloat(style.paddingBottom) || 0,
+    left: parseFloat(style.paddingLeft) || 0,
+  };
+  probe.remove();
+  return area;
+}
+
+function viewportPayload() {
+  const rect = els.preview.getBoundingClientRect();
+  const visual = window.visualViewport;
+  return {
+    width: rect.width,
+    height: rect.height,
+    safeArea: safeArea(),
+    visualViewport: visual ? { width: visual.width, height: visual.height, offsetTop: visual.offsetTop, offsetLeft: visual.offsetLeft } : null,
+    fullscreen: document.body.classList.contains("preview-fullscreen"),
+  };
+}
+
+function publishViewport() {
+  const payload = viewportPayload();
+  const message = { channel: "faberforge", type: "viewport", payload };
+  if (els.environmentFrame.contentWindow) els.environmentFrame.contentWindow.postMessage(message, "*");
+  if (els.moduleFrame.contentWindow) els.moduleFrame.contentWindow.postMessage(message, "*");
+}
+
+function syncFullscreenViewport() {
+  if (!document.body.classList.contains("preview-fullscreen")) {
+    els.preview.style.top = "";
+    els.preview.style.height = "";
+    publishViewport();
+    return;
+  }
+  const visual = window.visualViewport;
+  if (visual) {
+    els.preview.style.top = visual.offsetTop + "px";
+    els.preview.style.height = visual.height + "px";
+  }
+  publishViewport();
 }
 
 function renderModule() {
@@ -159,6 +313,7 @@ function renderModule() {
     els.moduleFrame.removeAttribute("srcdoc");
     return;
   }
+  els.moduleFrame.style.clipPath = "inset(100%)";
   mountFrame(els.moduleFrame, module.current.source, module.params, module.current.assets || {});
   for (const parameter of module.current.parameters) {
     const wrap = document.createElement("label");
@@ -415,6 +570,19 @@ function bind() {
       status(els.vaultStatus, error.message);
     }
   });
+  document.querySelector("#fullscreen-preview").addEventListener("click", () => {
+    document.body.classList.add("preview-fullscreen");
+    document.querySelector("#exit-fullscreen").hidden = false;
+    syncFullscreenViewport();
+  });
+  document.querySelector("#exit-fullscreen").addEventListener("click", () => {
+    document.body.classList.remove("preview-fullscreen");
+    document.querySelector("#exit-fullscreen").hidden = true;
+    syncFullscreenViewport();
+  });
+  window.addEventListener("resize", syncFullscreenViewport);
+  window.visualViewport?.addEventListener("resize", syncFullscreenViewport);
+  window.visualViewport?.addEventListener("scroll", syncFullscreenViewport);
   document.querySelector("#export-module").addEventListener("click", () => {
     const module = activeModule();
     if (!module) return;
@@ -431,6 +599,14 @@ function bind() {
     if (event.source !== els.moduleFrame.contentWindow && event.source !== els.environmentFrame.contentWindow) return;
     if (data.type === "error") status(els.workshopStatus, data.payload);
     if (data.type === "select") status(els.workshopStatus, "Selected " + data.payload.name);
+    if (data.type === "hit-regions" && event.source === els.moduleFrame.contentWindow) applyHitRegions(data.payload && data.payload.regions);
+    if (data.type === "environment-state" && event.source === els.environmentFrame.contentWindow) {
+      state.environmentState = data.payload || {};
+      if (els.moduleFrame.contentWindow) {
+        els.moduleFrame.contentWindow.postMessage({ channel: "faberforge", type: "environment", payload: state.environmentState }, "*");
+      }
+    }
+    if (data.type === "ready") publishViewport();
   });
 }
 

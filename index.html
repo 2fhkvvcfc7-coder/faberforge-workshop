@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>FaberForge Workshop</title>
   <link rel="stylesheet" href="./styles.css">
@@ -28,9 +28,10 @@
         </label>
       </div>
       <div class="preview" id="preview">
-        <iframe id="environment-frame" title="Protected environment" sandbox="allow-scripts"></iframe>
-        <iframe id="module-frame" title="Experimental module" sandbox="allow-scripts"></iframe>
+        <iframe id="environment-frame" title="Protected environment" sandbox="allow-scripts allow-forms"></iframe>
+        <iframe id="module-frame" title="Experimental module" sandbox="allow-scripts allow-forms"></iframe>
       </div>
+      <button type="button" id="fullscreen-preview">Full screen preview</button>
       <div id="controls" class="controls" aria-live="polite"></div>
       <div class="row actions">
         <label class="file">Import module
@@ -70,6 +71,7 @@
       <p id="vault-status" class="status" role="status"></p>
     </section>
   </main>
+  <button type="button" id="exit-fullscreen" hidden>Workshop</button>
   <script src="./app.js"></script>
 </body>
 </html>
