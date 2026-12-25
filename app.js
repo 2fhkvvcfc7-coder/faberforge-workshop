@@ -17,6 +17,7 @@ const els = {
   preview: document.querySelector("#preview"),
   environmentFrame: document.querySelector("#environment-frame"),
   moduleFrame: document.querySelector("#module-frame"),
+  hitLayer: document.querySelector("#module-hit-layer"),
   controls: document.querySelector("#controls"),
   workshopStatus: document.querySelector("#workshop-status"),
   vaultStatus: document.querySelector("#vault-status"),
@@ -142,13 +143,72 @@ function frameDocument(source, params, assets) {
       onEnvironment(callback) { environmentListeners.push(callback); if (ctx.environment) callback(ctx.environment); },
       emit(type, payload) { parent.postMessage({ channel: "faberforge", type, payload }, "*"); }
     };
+    function clipPolygon(points, box) {
+      const edges = [
+        { inside: (p) => p.x >= box.left, intersect: (a, b) => ({ x: box.left, y: a.y + (b.y - a.y) * (box.left - a.x) / ((b.x - a.x) || 1) }) },
+        { inside: (p) => p.x <= box.right, intersect: (a, b) => ({ x: box.right, y: a.y + (b.y - a.y) * (box.right - a.x) / ((b.x - a.x) || 1) }) },
+        { inside: (p) => p.y >= box.top, intersect: (a, b) => ({ x: a.x + (b.x - a.x) * (box.top - a.y) / ((b.y - a.y) || 1), y: box.top }) },
+        { inside: (p) => p.y <= box.bottom, intersect: (a, b) => ({ x: a.x + (b.x - a.x) * (box.bottom - a.y) / ((b.y - a.y) || 1), y: box.bottom }) }
+      ];
+      let output = points;
+      edges.forEach((edge) => {
+        const input = output;
+        output = [];
+        if (!input.length) return;
+        let previous = input[input.length - 1];
+        input.forEach((current) => {
+          const currentInside = edge.inside(current);
+          const previousInside = edge.inside(previous);
+          if (currentInside) {
+            if (!previousInside) output.push(edge.intersect(previous, current));
+            output.push(current);
+          } else if (previousInside) output.push(edge.intersect(previous, current));
+          previous = current;
+        });
+      });
+      return output;
+    }
+    function elementQuad(node) {
+      const width = node.offsetWidth;
+      const height = node.offsetHeight;
+      const style = getComputedStyle(node);
+      let corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
+      if (style.transform && style.transform !== "none" && typeof DOMMatrix === "function") {
+        const matrix = new DOMMatrix(style.transform);
+        const origin = style.transformOrigin.split(" ");
+        const ox = parseFloat(origin[0]) || 0;
+        const oy = parseFloat(origin[1]) || 0;
+        corners = corners.map((point) => {
+          const local = new DOMPoint(point.x - ox, point.y - oy).matrixTransform(matrix);
+          return { x: local.x + ox, y: local.y + oy };
+        });
+      }
+      const minX = Math.min.apply(null, corners.map((point) => point.x));
+      const minY = Math.min.apply(null, corners.map((point) => point.y));
+      const rect = node.getBoundingClientRect();
+      return corners.map((point) => ({ x: point.x - minX + rect.left, y: point.y - minY + rect.top }));
+    }
+    function visiblePolygon(node) {
+      let points = elementQuad(node);
+      let parent = node.parentElement;
+      while (parent) {
+        const style = getComputedStyle(parent);
+        const overflow = style.overflow + " " + style.overflowX + " " + style.overflowY;
+        if (/(hidden|clip|scroll|auto)/.test(overflow)) {
+          const box = parent.getBoundingClientRect();
+          points = clipPolygon(points, box);
+        }
+        parent = parent.parentElement;
+      }
+      return clipPolygon(points, { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
+    }
     function reportHits() {
       const regions = [];
       document.querySelectorAll("button, a, input, select, textarea, [role='button'], [data-faberforge-hit]").forEach((node) => {
         const style = getComputedStyle(node);
         if (style.pointerEvents === "none" || style.visibility === "hidden" || style.display === "none") return;
-        const rect = node.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) regions.push({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+        const points = visiblePolygon(node);
+        if (points.length >= 3) regions.push({ points: points });
       });
       parent.postMessage({ channel: "faberforge", type: "hit-regions", payload: { regions } }, "*");
     }
@@ -165,6 +225,12 @@ function frameDocument(source, params, assets) {
         environmentListeners.forEach((callback) => callback(ctx.environment));
       }
       if (data.type === "viewport") ctx.viewport = data.payload;
+      if (data.type === "pointer" && data.payload) {
+        const target = document.elementFromPoint(data.payload.x, data.payload.y);
+        if (!target) return;
+        if (typeof target.focus === "function") target.focus();
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: data.payload.x, clientY: data.payload.y, view: window }));
+      }
     });
     new MutationObserver(() => requestAnimationFrame(reportHits)).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
     window.addEventListener("resize", reportHits);
@@ -242,19 +308,26 @@ function renderEnvironment() {
   mountEnvironment(environment.package);
 }
 
+function forwardModuleClick(event) {
+  const rect = els.moduleFrame.getBoundingClientRect();
+  els.moduleFrame.contentWindow.postMessage({
+    channel: "faberforge",
+    type: "pointer",
+    payload: { type: "click", x: event.clientX - rect.left, y: event.clientY - rect.top },
+  }, "*");
+}
+
 function applyHitRegions(regions) {
-  if (!regions || !regions.length) {
-    els.moduleFrame.style.clipPath = "inset(100%)";
-    return;
-  }
-  const path = regions.map((region) => {
-    const x = Math.max(0, region.x - 2);
-    const y = Math.max(0, region.y - 2);
-    const width = region.width + 4;
-    const height = region.height + 4;
-    return "M" + x + " " + y + "h" + width + "v" + height + "h" + (-width) + "Z";
-  }).join(" ");
-  els.moduleFrame.style.clipPath = "path('" + path + "')";
+  els.hitLayer.replaceChildren();
+  (regions || []).forEach((region) => {
+    const points = region.points || [];
+    if (points.length < 3) return;
+    const hit = document.createElement("div");
+    hit.className = "module-hit";
+    hit.style.clipPath = "polygon(" + points.map((point) => point.x + "px " + point.y + "px").join(", ") + ")";
+    hit.addEventListener("click", forwardModuleClick);
+    els.hitLayer.appendChild(hit);
+  });
 }
 
 function safeArea() {
@@ -311,9 +384,10 @@ function renderModule() {
   els.controls.replaceChildren();
   if (!module) {
     els.moduleFrame.removeAttribute("srcdoc");
+    els.hitLayer.replaceChildren();
     return;
   }
-  els.moduleFrame.style.clipPath = "inset(100%)";
+  els.hitLayer.replaceChildren();
   mountFrame(els.moduleFrame, module.current.source, module.params, module.current.assets || {});
   for (const parameter of module.current.parameters) {
     const wrap = document.createElement("label");

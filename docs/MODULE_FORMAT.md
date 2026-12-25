@@ -132,7 +132,9 @@ The module runs in a sandboxed iframe with `allow-scripts` and `allow-forms`. `a
 
 Keep the module document background transparent. The protected environment is drawn in a separate iframe behind the module. Opaque module backgrounds hide that environment.
 
-The host limits module pointer input to interactive elements: `button`, `a`, `input`, `select`, `textarea`, `[role='button']`, and `[data-faberforge-hit]`. Other preview areas pass through to the protected environment. Modules cannot modify the environment document.
+The module iframe stays fully visible and does not receive pointer input directly. The host builds a separate transparent hit layer from the module’s interactive elements: `button`, `a`, `input`, `select`, `textarea`, `[role='button']`, and `[data-faberforge-hit]`. Hit shapes follow CSS transforms and ancestor clipping. A noninteractive module remains visible, and its preview area passes through to the protected environment. Interactive hit shapes receive taps and forward them to the module. Other preview areas, including Chronicle scrolling and composer controls, pass through to the environment. Modules cannot modify the environment document.
+
+This hit layer is a Workshop runtime contract. Existing module packages do not need to change.
 
 Compatible parameters are those whose `id` and `type` both stay the same. A changed type receives the new default.
 

@@ -47,7 +47,8 @@ try {
   await module.waitForSelector("[data-card]", { timeout: 10000 });
   record("workshop opens on a mobile viewport", await page.locator("#preview").isVisible(), "preview missing");
 
-  await module.locator('[data-card="0"]').click();
+  const cardBox = await module.locator('[data-card="0"]').boundingBox();
+  await page.mouse.click(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
   await page.getByText("Selected Ash").waitFor();
   const width = page.locator('[data-parameter="cardWidth"]');
   await width.fill("100");
@@ -241,8 +242,87 @@ try {
   record("full screen preview uses the mobile viewport", fullscreenHeight >= 800, String(fullscreenHeight));
   await page.locator("#exit-fullscreen").click();
 
+  const overlayEnvironment = {
+    format: "faberforge-environment",
+    version: 1,
+    id: "overlay-board",
+    name: "Overlay board",
+    source: `mount = function (root, ctx) {
+      root.innerHTML = '<div id="scroll" style="height:100%;overflow:auto"><div style="height:1400px;padding:12px">Scrollable chronicle</div><button id="env-hit" type="button" style="position:absolute;left:20px;top:20px;width:120px;height:44px">Environment</button></div>';
+      root.onclick = function () { ctx.emit("select", { name: "environment" }); };
+    };`,
+  };
+  const overlayEnvPath = join(root, "tests", "overlay.environment.json");
+  await (await import("node:fs/promises")).writeFile(overlayEnvPath, JSON.stringify(overlayEnvironment));
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Library" }).click();
+  await page.locator("#environment-import").setInputFiles(overlayEnvPath);
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Workshop" }).click();
+
+  const passiveModule = {
+    format: "faberforge-module",
+    version: 1,
+    id: "passive-overlay",
+    name: "Passive overlay",
+    parameters: [],
+    assets: {},
+    source: `mount = function (root) {
+      root.innerHTML = '<div id="badge" style="position:absolute;left:140px;top:180px;width:120px;height:80px;background:#51353E;color:white">Visible fan</div>';
+    };`,
+  };
+  const passivePath = join(root, "tests", "passive.module.json");
+  await (await import("node:fs/promises")).writeFile(passivePath, JSON.stringify(passiveModule));
+  await page.locator("#module-import").setInputFiles(passivePath);
+  await page.waitForTimeout(400);
+  const passiveFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  const badgeVisible = await passiveFrame.locator("#badge").isVisible();
+  const previewBox = await page.locator("#preview").boundingBox();
+  await page.mouse.click(previewBox.x + 40, previewBox.y + 40);
+  await page.getByText("Selected environment").waitFor();
+  await page.mouse.move(previewBox.x + 180, previewBox.y + 220);
+  await page.mouse.wheel(0, 240);
+  await page.waitForTimeout(200);
+  const passiveScroll = await page.frames().filter((item) => item !== page.mainFrame())[0].locator("#scroll").evaluate((node) => node.scrollTop);
+  record("noninteractive overlay stays visible and passes environment input", badgeVisible && passiveScroll > 0, JSON.stringify({ badgeVisible, passiveScroll }));
+
+  const interactiveModule = {
+    format: "faberforge-module",
+    version: 1,
+    id: "interactive-overlay",
+    name: "Interactive overlay",
+    parameters: [],
+    assets: {},
+    source: `mount = function (root, ctx) {
+      root.innerHTML = '<div style="position:absolute;left:70px;top:150px;width:80px;height:80px;overflow:hidden"><button id="clip" type="button" style="width:80px;height:140px">Clip</button></div><button id="spin" type="button" style="position:absolute;left:180px;top:250px;width:80px;height:80px;transform:rotate(45deg);transform-origin:50% 50%">Spin</button>';
+      root.querySelector("#spin").onclick = function () { ctx.emit("select", { name: "spin" }); };
+      root.querySelector("#clip").onclick = function () { ctx.emit("select", { name: "clip" }); };
+    };`,
+  };
+  const interactivePath = join(root, "tests", "interactive.module.json");
+  await (await import("node:fs/promises")).writeFile(interactivePath, JSON.stringify(interactiveModule));
+  await page.locator("#module-import").setInputFiles(interactivePath);
+  await page.waitForTimeout(400);
+  const interactiveFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  const spinBox = await interactiveFrame.locator("#spin").boundingBox();
+  await page.mouse.click(spinBox.x + spinBox.width / 2, spinBox.y + spinBox.height / 2);
+  await page.getByText("Selected spin").waitFor();
+  await page.mouse.click(spinBox.x + 4, spinBox.y + 4);
+  await page.getByText("Selected environment").waitFor();
+  const cornerStatus = await page.locator("#workshop-status").textContent();
+  const clipBox = await interactiveFrame.locator("#clip").boundingBox();
+  await page.mouse.click(clipBox.x + clipBox.width / 2, clipBox.y + clipBox.height - 8);
+  await page.waitForTimeout(200);
+  const clippedStatus = await page.locator("#workshop-status").textContent();
+  await page.mouse.move(previewBox.x + 180, previewBox.y + 360);
+  const scrollBefore = await page.frames().filter((item) => item !== page.mainFrame())[0].locator("#scroll").evaluate((node) => node.scrollTop);
+  await page.mouse.wheel(0, 240);
+  await page.waitForTimeout(200);
+  const scrollAfter = await page.frames().filter((item) => item !== page.mainFrame())[0].locator("#scroll").evaluate((node) => node.scrollTop);
+  record("interactive overlay keeps rotated and clipped hits from blocking the environment", cornerStatus === "Selected environment" && clippedStatus === "Selected environment" && scrollAfter > scrollBefore, JSON.stringify({ cornerStatus, clippedStatus, scrollBefore, scrollAfter }));
+
   const spec = await readFile(join(root, "docs/MODULE_FORMAT.md"), "utf8");
-  record("module format is documented", spec.includes("faberforge-module") && spec.includes("Targeted update") && spec.includes("Application environment, version 2") && spec.includes("FaberForgeEnvironment.publish"), "spec incomplete");
+  record("module format is documented", spec.includes("faberforge-module") && spec.includes("Targeted update") && spec.includes("Application environment, version 2") && spec.includes("FaberForgeEnvironment.publish") && spec.includes("hit layer"), "spec incomplete");
 } catch (error) {
   results.push({ name: "acceptance run", passed: false, detail: error.message });
   console.error(error);
