@@ -2,7 +2,7 @@
 
 This document is sufficient for an assistant to generate a compatible environment, application environment, module, or targeted module update.
 
-The Workshop is static. Imported code runs in sandboxed iframes. The host owns persistence. Imported code cannot read Workshop storage, the parent document, or the network.
+The Workshop is static. Imported code runs in one sandboxed preview document. The host owns persistence. Imported code cannot read Workshop storage, the parent document, or the network. The stored environment package is kept separately from the running preview.
 
 ## Package kinds
 
@@ -128,21 +128,21 @@ mount = function (root, ctx) {
 
 Allowed module events: `select`.
 
-The module runs in a sandboxed iframe with `allow-scripts` and `allow-forms`. `allow-forms` lets scripted submit handlers run. It does not grant same-origin access. The module cannot read Workshop storage, the parent document, the environment document, or the network. Form navigation remains blocked by `form-action 'none'`.
+The preview runs in one sandboxed iframe with `allow-scripts` and `allow-forms`. `allow-forms` lets scripted submit handlers run. It does not grant same-origin access to the Workshop host. The preview cannot read Workshop storage or the network. Form navigation remains blocked by `form-action 'none'`.
 
-Keep the module document background transparent. The protected environment is drawn in a separate iframe behind the module. Opaque module backgrounds hide that environment.
+The host mounts the environment and the module in that single sandboxed preview document. The environment uses its own root. The module mounts into a separate overlay root. Module replacement remounts only that overlay when the preview is already running. A preview reset reconstructs the environment from the unchanged stored package.
 
-The module iframe stays fully visible and does not receive pointer input directly. The host builds a separate transparent hit layer from the module’s interactive elements: `button`, `a`, `input`, `select`, `textarea`, `[role='button']`, and `[data-faberforge-hit]`. Hit shapes follow CSS transforms and ancestor clipping. A noninteractive module remains visible, and its preview area passes through to the protected environment. Interactive hit shapes receive taps and forward them to the module. Other preview areas, including Chronicle scrolling and composer controls, pass through to the environment. Modules cannot modify the environment document.
+Keep module backgrounds transparent where the environment must remain visible. Standard controls receive native pointer input: `button`, `a`, `input`, `select`, `textarea`, `[role='button']`, and `[data-faberforge-hit]`. Other module areas pass through to the environment, including scrolling and composer interaction.
 
-This hit layer is a Workshop runtime contract. Existing module packages do not need to change.
+Because the environment and module share the preview document, a module can disrupt the running document. It still cannot rewrite the stored environment package. Use Reset preview to reconstruct the environment from that package. Existing environment and module packages do not need a format change.
 
 Compatible parameters are those whose `id` and `type` both stay the same. A changed type receives the new default.
 
 ## Frame policy
 
-Both frames use this policy:
+The preview frame uses this policy:
 
-`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'`
+`default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'`
 
 Embedded `data:` fonts and images are allowed. External network access is blocked.
 

@@ -34,14 +34,13 @@ function record(name, passed, detail) {
 }
 
 async function moduleFrame() {
-  const frame = page.frame({ url: "about:srcdoc" }) || page.frames().find((item) => item !== page.mainFrame() && item.url() === "about:srcdoc");
   const frames = page.frames().filter((item) => item !== page.mainFrame());
-  return frames[1] || frames[0];
+  return frames[0];
 }
 
 try {
   await page.goto(origin, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#module-frame");
+  await page.waitForSelector("#preview-frame");
   await page.waitForTimeout(500);
   const module = await moduleFrame();
   await module.waitForSelector("[data-card]", { timeout: 10000 });
@@ -139,12 +138,15 @@ try {
   const envBeforeProbe = await page.evaluate(() => JSON.stringify(window.FaberForge.state.environments));
   await page.locator("#module-import").setInputFiles(probePath);
   await page.waitForTimeout(800);
-  const probeFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  const probeFrame = page.frames().filter((item) => item !== page.mainFrame())[0];
   const isolation = await probeFrame.evaluate(async () => {
     let parentAccess = false;
     let storageAccess = false;
     try { parentAccess = Boolean(parent.document.body); } catch { parentAccess = false; }
-    try { storageAccess = Boolean(window.localStorage); localStorage.getItem("probe"); } catch { storageAccess = false; }
+    try {
+      localStorage.setItem("probe", "1");
+      storageAccess = localStorage.getItem("probe") === "1" && parent.localStorage.getItem("probe") === "1";
+    } catch { storageAccess = false; }
     let networkAccess = false;
     try {
       await fetch("https://example.com");
@@ -163,6 +165,13 @@ try {
   });
   const envAfterProbe = await page.evaluate(() => JSON.stringify(window.FaberForge.state.environments));
   record("experimental code cannot access host storage, parent document, or the network", isolation.parentAccess === false && isolation.storageAccess === false && isolation.networkAccess === false && isolation.indexedAccess === false, JSON.stringify(isolation));
+  const storedPackage = await page.evaluate(() => JSON.stringify(window.FaberForge.state.environments[0].package));
+  await page.frames().filter((item) => item !== page.mainFrame())[0].evaluate(() => { document.body.setAttribute("data-disrupted", "true"); });
+  await page.getByRole("button", { name: "Reset preview" }).click();
+  await page.waitForTimeout(500);
+  const disrupted = await page.frames().filter((item) => item !== page.mainFrame())[0].evaluate(() => document.body.getAttribute("data-disrupted"));
+  const storedAfterReset = await page.evaluate(() => JSON.stringify(window.FaberForge.state.environments[0].package));
+  record("preview reset reconstructs the stored environment package", disrupted === null && storedAfterReset === storedPackage, JSON.stringify({ disrupted, unchanged: storedAfterReset === storedPackage }));
   record("experimental code cannot modify the protected environment", envBeforeProbe === envAfterProbe, "environment changed");
 
   const environmentFrame = page.frames().find((item) => item !== page.mainFrame() && item !== page.frames().filter((frame) => frame !== page.mainFrame())[1]) || page.frames().filter((item) => item !== page.mainFrame())[0];
@@ -232,10 +241,10 @@ try {
   await (await import("node:fs/promises")).writeFile(geometryPath, JSON.stringify(geometryModule));
   await page.locator("#module-import").setInputFiles(geometryPath);
   await page.waitForTimeout(300);
-  const geometryFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  const geometryFrame = page.frames().filter((item) => item !== page.mainFrame())[0];
   await appFrame.getByRole("button", { name: "Publish" }).click();
   await page.getByText("Selected player").waitFor();
-  record("module receives published environment state", await geometryFrame.locator("button").textContent() === "player", "environment state missing");
+  record("module receives published environment state", await geometryFrame.locator("[data-faberforge-hit]").textContent() === "player", "environment state missing");
 
   await page.getByRole("button", { name: "Full screen preview" }).click();
   const fullscreenHeight = await page.locator("#preview").evaluate((node) => node.getBoundingClientRect().height);
@@ -275,7 +284,7 @@ try {
   await (await import("node:fs/promises")).writeFile(passivePath, JSON.stringify(passiveModule));
   await page.locator("#module-import").setInputFiles(passivePath);
   await page.waitForTimeout(400);
-  const passiveFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  const passiveFrame = page.frames().filter((item) => item !== page.mainFrame())[0];
   const badgeVisible = await passiveFrame.locator("#badge").isVisible();
   const previewBox = await page.locator("#preview").boundingBox();
   await page.mouse.click(previewBox.x + 40, previewBox.y + 40);
@@ -303,7 +312,7 @@ try {
   await (await import("node:fs/promises")).writeFile(interactivePath, JSON.stringify(interactiveModule));
   await page.locator("#module-import").setInputFiles(interactivePath);
   await page.waitForTimeout(400);
-  const interactiveFrame = page.frames().filter((item) => item !== page.mainFrame())[1];
+  const interactiveFrame = page.frames().filter((item) => item !== page.mainFrame())[0];
   const spinBox = await interactiveFrame.locator("#spin").boundingBox();
   await page.mouse.click(spinBox.x + spinBox.width / 2, spinBox.y + spinBox.height / 2);
   await page.getByText("Selected spin").waitFor();
@@ -322,7 +331,7 @@ try {
   record("interactive overlay keeps rotated and clipped hits from blocking the environment", cornerStatus === "Selected environment" && clippedStatus === "Selected environment" && scrollAfter > scrollBefore, JSON.stringify({ cornerStatus, clippedStatus, scrollBefore, scrollAfter }));
 
   const spec = await readFile(join(root, "docs/MODULE_FORMAT.md"), "utf8");
-  record("module format is documented", spec.includes("faberforge-module") && spec.includes("Targeted update") && spec.includes("Application environment, version 2") && spec.includes("FaberForgeEnvironment.publish") && spec.includes("hit layer"), "spec incomplete");
+  record("module format is documented", spec.includes("faberforge-module") && spec.includes("Targeted update") && spec.includes("Application environment, version 2") && spec.includes("FaberForgeEnvironment.publish") && spec.includes("single sandboxed preview document"), "spec incomplete");
 } catch (error) {
   results.push({ name: "acceptance run", passed: false, detail: error.message });
   console.error(error);

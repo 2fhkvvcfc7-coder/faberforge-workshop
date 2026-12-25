@@ -15,9 +15,7 @@ const els = {
   environmentSelect: document.querySelector("#environment-select"),
   moduleSelect: document.querySelector("#module-select"),
   preview: document.querySelector("#preview"),
-  environmentFrame: document.querySelector("#environment-frame"),
-  moduleFrame: document.querySelector("#module-frame"),
-  hitLayer: document.querySelector("#module-hit-layer"),
+  previewFrame: document.querySelector("#preview-frame"),
   controls: document.querySelector("#controls"),
   workshopStatus: document.querySelector("#workshop-status"),
   vaultStatus: document.querySelector("#vault-status"),
@@ -100,7 +98,9 @@ function validateParameters(parameters) {
   }
 }
 
-const FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; media-src 'none'; worker-src 'none'";
+const FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; media-src 'none'; worker-src 'none'";
+let previewReady = false;
+let previewGeneration = 0;
 
 function validateEnvironment(pkg) {
   if (!pkg || pkg.format !== "faberforge-environment") throw new Error("Not a FaberForge environment package.");
@@ -128,128 +128,7 @@ function escapeScript(source) {
   return source.replace(/<\/script/gi, "<\\/script");
 }
 
-function frameDocument(source, params, assets) {
-  const payload = JSON.stringify({ params, assets }).replace(/</g, "\\u003c");
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>html,body,#root{margin:0;height:100%;background:transparent !important;}</style></head><body><div id="root"></div><script>
-    const boot = ${payload};
-    const listeners = [];
-    const environmentListeners = [];
-    const ctx = {
-      params: boot.params,
-      assets: boot.assets || {},
-      environment: null,
-      viewport: null,
-      onParams(callback) { listeners.push(callback); },
-      onEnvironment(callback) { environmentListeners.push(callback); if (ctx.environment) callback(ctx.environment); },
-      emit(type, payload) { parent.postMessage({ channel: "faberforge", type, payload }, "*"); }
-    };
-    function clipPolygon(points, box) {
-      const edges = [
-        { inside: (p) => p.x >= box.left, intersect: (a, b) => ({ x: box.left, y: a.y + (b.y - a.y) * (box.left - a.x) / ((b.x - a.x) || 1) }) },
-        { inside: (p) => p.x <= box.right, intersect: (a, b) => ({ x: box.right, y: a.y + (b.y - a.y) * (box.right - a.x) / ((b.x - a.x) || 1) }) },
-        { inside: (p) => p.y >= box.top, intersect: (a, b) => ({ x: a.x + (b.x - a.x) * (box.top - a.y) / ((b.y - a.y) || 1), y: box.top }) },
-        { inside: (p) => p.y <= box.bottom, intersect: (a, b) => ({ x: a.x + (b.x - a.x) * (box.bottom - a.y) / ((b.y - a.y) || 1), y: box.bottom }) }
-      ];
-      let output = points;
-      edges.forEach((edge) => {
-        const input = output;
-        output = [];
-        if (!input.length) return;
-        let previous = input[input.length - 1];
-        input.forEach((current) => {
-          const currentInside = edge.inside(current);
-          const previousInside = edge.inside(previous);
-          if (currentInside) {
-            if (!previousInside) output.push(edge.intersect(previous, current));
-            output.push(current);
-          } else if (previousInside) output.push(edge.intersect(previous, current));
-          previous = current;
-        });
-      });
-      return output;
-    }
-    function elementQuad(node) {
-      const width = node.offsetWidth;
-      const height = node.offsetHeight;
-      const style = getComputedStyle(node);
-      let corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
-      if (style.transform && style.transform !== "none" && typeof DOMMatrix === "function") {
-        const matrix = new DOMMatrix(style.transform);
-        const origin = style.transformOrigin.split(" ");
-        const ox = parseFloat(origin[0]) || 0;
-        const oy = parseFloat(origin[1]) || 0;
-        corners = corners.map((point) => {
-          const local = new DOMPoint(point.x - ox, point.y - oy).matrixTransform(matrix);
-          return { x: local.x + ox, y: local.y + oy };
-        });
-      }
-      const minX = Math.min.apply(null, corners.map((point) => point.x));
-      const minY = Math.min.apply(null, corners.map((point) => point.y));
-      const rect = node.getBoundingClientRect();
-      return corners.map((point) => ({ x: point.x - minX + rect.left, y: point.y - minY + rect.top }));
-    }
-    function visiblePolygon(node) {
-      let points = elementQuad(node);
-      let parent = node.parentElement;
-      while (parent) {
-        const style = getComputedStyle(parent);
-        const overflow = style.overflow + " " + style.overflowX + " " + style.overflowY;
-        if (/(hidden|clip|scroll|auto)/.test(overflow)) {
-          const box = parent.getBoundingClientRect();
-          points = clipPolygon(points, box);
-        }
-        parent = parent.parentElement;
-      }
-      return clipPolygon(points, { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
-    }
-    function reportHits() {
-      const regions = [];
-      document.querySelectorAll("button, a, input, select, textarea, [role='button'], [data-faberforge-hit]").forEach((node) => {
-        const style = getComputedStyle(node);
-        if (style.pointerEvents === "none" || style.visibility === "hidden" || style.display === "none") return;
-        const points = visiblePolygon(node);
-        if (points.length >= 3) regions.push({ points: points });
-      });
-      parent.postMessage({ channel: "faberforge", type: "hit-regions", payload: { regions } }, "*");
-    }
-    window.addEventListener("message", (event) => {
-      const data = event.data;
-      if (event.source !== parent || !data || data.channel !== "faberforge") return;
-      if (data.type === "params") {
-        ctx.params = data.params;
-        listeners.forEach((callback) => callback(ctx.params));
-        requestAnimationFrame(reportHits);
-      }
-      if (data.type === "environment") {
-        ctx.environment = data.payload;
-        environmentListeners.forEach((callback) => callback(ctx.environment));
-      }
-      if (data.type === "viewport") ctx.viewport = data.payload;
-      if (data.type === "pointer" && data.payload) {
-        const target = document.elementFromPoint(data.payload.x, data.payload.y);
-        if (!target) return;
-        if (typeof target.focus === "function") target.focus();
-        target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: data.payload.x, clientY: data.payload.y, view: window }));
-      }
-    });
-    new MutationObserver(() => requestAnimationFrame(reportHits)).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-    window.addEventListener("resize", reportHits);
-    try {
-      ${escapeScript(source)}
-      mount(document.getElementById("root"), ctx);
-      reportHits();
-      parent.postMessage({ channel: "faberforge", type: "ready" }, "*");
-    } catch (error) {
-      parent.postMessage({ channel: "faberforge", type: "error", payload: String(error && error.message || error) }, "*");
-    }
-  <\/script></body></html>`;
-}
-
-function mountFrame(frame, source, params, assets) {
-  frame.srcdoc = frameDocument(source, params, assets || {});
-}
-
-function memoryStorageScript() {
+function previewBootstrap() {
   return `<script>
     (function () {
       function memoryStorage() {
@@ -273,61 +152,140 @@ function memoryStorageScript() {
           parent.postMessage({ channel: "faberforge", type: "environment-state", payload: state || {} }, "*");
         }
       };
+      var moduleState = { params: {}, assets: {}, environment: null, viewport: null, paramListeners: [], environmentListeners: [] };
+      function ensureModuleHost() {
+        var host = document.getElementById("faberforge-module-host");
+        if (host) return host;
+        host = document.createElement("div");
+        host.id = "faberforge-module-host";
+        host.style.cssText = "position:fixed;inset:0;z-index:2147483646;pointer-events:none;";
+        document.body.appendChild(host);
+        var style = document.createElement("style");
+        style.textContent = "#faberforge-module-host,#faberforge-module-host *{pointer-events:none}#faberforge-module-host button,#faberforge-module-host a,#faberforge-module-host input,#faberforge-module-host select,#faberforge-module-host textarea,#faberforge-module-host [role=button],#faberforge-module-host [data-faberforge-hit]{pointer-events:auto}";
+        document.head.appendChild(style);
+        return host;
+      }
+      function mountModule(source, params, assets) {
+        var host = ensureModuleHost();
+        host.replaceChildren();
+        var root = document.createElement("div");
+        root.id = "faberforge-module-root";
+        root.style.cssText = "position:absolute;inset:0;";
+        host.appendChild(root);
+        moduleState.params = params || {};
+        moduleState.assets = assets || {};
+        moduleState.paramListeners = [];
+        moduleState.environmentListeners = [];
+        moduleState.ctx = null;
+        var ctx = {
+          params: moduleState.params,
+          assets: moduleState.assets,
+          environment: moduleState.environment,
+          viewport: moduleState.viewport,
+          onParams: function (callback) { moduleState.paramListeners.push(callback); },
+          onEnvironment: function (callback) { moduleState.environmentListeners.push(callback); if (moduleState.environment) callback(moduleState.environment); },
+          emit: function (type, payload) { parent.postMessage({ channel: "faberforge", type: type, payload: payload }, "*"); }
+        };
+        moduleState.ctx = ctx;
+        try {
+          var mount = new Function(source + "\\nreturn mount;")();
+          mount(root, ctx);
+        } catch (error) {
+          parent.postMessage({ channel: "faberforge", type: "error", payload: String(error && error.message || error) }, "*");
+        }
+      }
       window.addEventListener("message", function (event) {
         var data = event.data;
         if (event.source !== parent || !data || data.channel !== "faberforge") return;
-        if (data.type === "viewport" && data.payload && data.payload.safeArea) {
-          var root = document.documentElement;
-          root.style.setProperty("--faberforge-safe-top", data.payload.safeArea.top + "px");
-          root.style.setProperty("--faberforge-safe-right", data.payload.safeArea.right + "px");
-          root.style.setProperty("--faberforge-safe-bottom", data.payload.safeArea.bottom + "px");
-          root.style.setProperty("--faberforge-safe-left", data.payload.safeArea.left + "px");
+        if (data.type === "viewport" && data.payload) {
+          moduleState.viewport = data.payload;
+          if (data.payload.safeArea) {
+            var root = document.documentElement;
+            root.style.setProperty("--faberforge-safe-top", data.payload.safeArea.top + "px");
+            root.style.setProperty("--faberforge-safe-right", data.payload.safeArea.right + "px");
+            root.style.setProperty("--faberforge-safe-bottom", data.payload.safeArea.bottom + "px");
+            root.style.setProperty("--faberforge-safe-left", data.payload.safeArea.left + "px");
+          }
+        }
+        if (data.type === "environment") {
+          moduleState.environment = data.payload || {};
+          if (moduleState.ctx) moduleState.ctx.environment = moduleState.environment;
+          moduleState.environmentListeners.forEach(function (callback) { callback(moduleState.environment); });
+        }
+        if (data.type === "params") {
+          moduleState.params = data.params || {};
+          if (moduleState.ctx) moduleState.ctx.params = moduleState.params;
+          moduleState.paramListeners.forEach(function (callback) { callback(moduleState.params); });
+        }
+        if (data.type === "mount-module") mountModule(data.source, data.params, data.assets);
+        if (data.type === "clear-module") {
+          var host = document.getElementById("faberforge-module-host");
+          if (host) host.replaceChildren();
         }
       });
+      function announce() {
+        ensureModuleHost();
+        parent.postMessage({ channel: "faberforge", type: "ready" }, "*");
+      }
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce);
+      else announce();
     })();
   <\/script>`;
 }
 
+function scriptEnvironmentDocument(source) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>html,body,#faberforge-environment-root{margin:0;height:100%;}</style></head><body><div id="faberforge-environment-root"></div>${previewBootstrap()}<script>
+    try {
+      ${escapeScript(source)}
+      mount(document.getElementById("faberforge-environment-root"), {
+        params: {},
+        assets: {},
+        onParams: function () {},
+        emit: function (type, payload) { parent.postMessage({ channel: "faberforge", type: type, payload: payload }, "*"); }
+      });
+    } catch (error) {
+      parent.postMessage({ channel: "faberforge", type: "error", payload: String(error && error.message || error) }, "*");
+    }
+  <\/script></body></html>`;
+}
+
 function applicationDocument(html) {
-  const injection = `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` + memoryStorageScript();
+  const injection = `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` + previewBootstrap();
   if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (match) => match + injection);
   return "<!DOCTYPE html><html><head>" + injection + "</head><body>" + html + "</body></html>";
 }
 
-function mountEnvironment(pkg) {
-  if (pkg.version === 2) {
-    els.environmentFrame.srcdoc = applicationDocument(pkg.document);
+function postPreview(message) {
+  if (els.previewFrame.contentWindow) els.previewFrame.contentWindow.postMessage(message, "*");
+}
+
+function mountActiveModule() {
+  const module = activeModule();
+  if (!module) {
+    postPreview({ channel: "faberforge", type: "clear-module" });
     return;
   }
-  mountFrame(els.environmentFrame, pkg.source, {}, {});
+  postPreview({
+    channel: "faberforge",
+    type: "mount-module",
+    source: module.current.source,
+    params: module.params,
+    assets: module.current.assets || {},
+  });
+  if (state.environmentState) postPreview({ channel: "faberforge", type: "environment", payload: state.environmentState });
+}
+
+function renderPreview() {
+  const environment = activeEnvironment();
+  if (!environment) return;
+  previewReady = false;
+  previewGeneration += 1;
+  const pkg = environment.package;
+  els.previewFrame.srcdoc = pkg.version === 2 ? applicationDocument(pkg.document) : scriptEnvironmentDocument(pkg.source);
 }
 
 function renderEnvironment() {
-  const environment = activeEnvironment();
-  if (!environment) return;
-  mountEnvironment(environment.package);
-}
-
-function forwardModuleClick(event) {
-  const rect = els.moduleFrame.getBoundingClientRect();
-  els.moduleFrame.contentWindow.postMessage({
-    channel: "faberforge",
-    type: "pointer",
-    payload: { type: "click", x: event.clientX - rect.left, y: event.clientY - rect.top },
-  }, "*");
-}
-
-function applyHitRegions(regions) {
-  els.hitLayer.replaceChildren();
-  (regions || []).forEach((region) => {
-    const points = region.points || [];
-    if (points.length < 3) return;
-    const hit = document.createElement("div");
-    hit.className = "module-hit";
-    hit.style.clipPath = "polygon(" + points.map((point) => point.x + "px " + point.y + "px").join(", ") + ")";
-    hit.addEventListener("click", forwardModuleClick);
-    els.hitLayer.appendChild(hit);
-  });
+  renderPreview();
 }
 
 function safeArea() {
@@ -360,8 +318,7 @@ function viewportPayload() {
 function publishViewport() {
   const payload = viewportPayload();
   const message = { channel: "faberforge", type: "viewport", payload };
-  if (els.environmentFrame.contentWindow) els.environmentFrame.contentWindow.postMessage(message, "*");
-  if (els.moduleFrame.contentWindow) els.moduleFrame.contentWindow.postMessage(message, "*");
+  postPreview(message);
 }
 
 function syncFullscreenViewport() {
@@ -383,12 +340,10 @@ function renderModule() {
   const module = activeModule();
   els.controls.replaceChildren();
   if (!module) {
-    els.moduleFrame.removeAttribute("srcdoc");
-    els.hitLayer.replaceChildren();
+    if (previewReady) postPreview({ channel: "faberforge", type: "clear-module" });
     return;
   }
-  els.hitLayer.replaceChildren();
-  mountFrame(els.moduleFrame, module.current.source, module.params, module.current.assets || {});
+  if (previewReady) mountActiveModule();
   for (const parameter of module.current.parameters) {
     const wrap = document.createElement("label");
     wrap.className = "control";
@@ -424,7 +379,7 @@ function renderModule() {
       const value = parameter.type === "toggle" ? input.checked : parameter.type === "number" || parameter.type === "slider" ? Number(input.value) : input.value;
       module.params[parameter.id] = value;
       output.textContent = String(value) + (parameter.unit ? " " + parameter.unit : "");
-      els.moduleFrame.contentWindow.postMessage({ channel: "faberforge", type: "params", params: module.params }, "*");
+      postPreview({ channel: "faberforge", type: "params", params: module.params });
       await writeLibrary();
     };
     input.addEventListener("input", publish);
@@ -644,6 +599,10 @@ function bind() {
       status(els.vaultStatus, error.message);
     }
   });
+  document.querySelector("#reset-preview").addEventListener("click", () => {
+    renderPreview();
+    status(els.workshopStatus, "Preview reset from the stored environment package.");
+  });
   document.querySelector("#fullscreen-preview").addEventListener("click", () => {
     document.body.classList.add("preview-fullscreen");
     document.querySelector("#exit-fullscreen").hidden = false;
@@ -670,17 +629,18 @@ function bind() {
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (!data || data.channel !== "faberforge") return;
-    if (event.source !== els.moduleFrame.contentWindow && event.source !== els.environmentFrame.contentWindow) return;
+    if (event.source !== els.previewFrame.contentWindow) return;
     if (data.type === "error") status(els.workshopStatus, data.payload);
     if (data.type === "select") status(els.workshopStatus, "Selected " + data.payload.name);
-    if (data.type === "hit-regions" && event.source === els.moduleFrame.contentWindow) applyHitRegions(data.payload && data.payload.regions);
-    if (data.type === "environment-state" && event.source === els.environmentFrame.contentWindow) {
+    if (data.type === "environment-state") {
       state.environmentState = data.payload || {};
-      if (els.moduleFrame.contentWindow) {
-        els.moduleFrame.contentWindow.postMessage({ channel: "faberforge", type: "environment", payload: state.environmentState }, "*");
-      }
+      postPreview({ channel: "faberforge", type: "environment", payload: state.environmentState });
     }
-    if (data.type === "ready") publishViewport();
+    if (data.type === "ready") {
+      previewReady = true;
+      mountActiveModule();
+      publishViewport();
+    }
   });
 }
 
